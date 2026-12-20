@@ -3,6 +3,8 @@ import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import nodemailer from 'nodemailer'
 import { buildConsolidatedReminderEmail } from '@/lib/email-templates/consolidated-reminder'
+import { wantsPdf } from '@/lib/mailer'
+import { buildBalancePdf, pdfFileName } from '@/lib/pdf/documents'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://finance-tracker.vercel.app'
 
@@ -438,6 +440,34 @@ export async function POST(request: Request) {
         allParticipants: mapParticipants(s),
       }))
 
+    // The itemised statement goes in an attached PDF (made now, never stored) unless the user turned
+    // that off in Settings; if it can't be made the email goes out in its full form.
+    let pdfAtt: Attachment | null = null
+    if (wantsPdf(user)) {
+      try {
+        const bytes = await buildBalancePdf({
+          recipientName: name,
+          creatorName,
+          oweByPerson,
+          amountDue: netTotalDue,
+          pendingReceive,
+          youOwe: sortedRecipientSplits.map(({ split, amountOwed }) => ({
+            title: split.title, date: split.date, category: split.category,
+            total_amount: Number(split.total_amount), amount: amountOwed,
+            payer: nameOfToken(creditorTokenOf(split)),
+          })),
+          owedToYou: owedToYouSplits.map(sp => ({
+            title: sp.title, date: sp.date, category: sp.category,
+            total_amount: Number(sp.total_amount), amount: sp.amountOwed,
+          })),
+        })
+        pdfAtt = { filename: pdfFileName(`Balance statement ${name}`), content: Buffer.from(bytes), contentType: 'application/pdf' }
+      } catch (err) {
+        console.error('[mail/reminder] PDF statement failed, sending the full email instead:', err instanceof Error ? err.message : err)
+      }
+    }
+    const allAttachments = pdfAtt ? [pdfAtt, ...attachments] : attachments
+
     const { subject, html } = buildConsolidatedReminderEmail({
       recipientName: name,
       creatorName,
@@ -459,6 +489,7 @@ export async function POST(request: Request) {
       })),
       owedToYouSplits,
       appUrl: APP_URL,
+      compact: !!pdfAtt,
     })
 
     try {
@@ -467,7 +498,7 @@ export async function POST(request: Request) {
         to: email,
         subject,
         html,
-        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(allAttachments.length > 0 ? { attachments: allAttachments } : {}),
       })
       sent++
       for (const { split } of recipientSplits) sentSplitIds.add(split.id)

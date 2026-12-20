@@ -3,6 +3,8 @@ import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import nodemailer from 'nodemailer'
 import { buildSplitReminderEmail } from '@/lib/email-templates/split-reminder'
+import { wantsPdf } from '@/lib/mailer'
+import { loadSplitPdf } from '@/lib/pdf/loaders'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://finance-tracker.vercel.app'
 
@@ -121,6 +123,19 @@ export async function POST(request: Request) {
     }
   }
 
+  // Details go in an attached PDF (made now, never stored) unless the user turned that off in Settings.
+  // If the PDF can't be made, the email still goes out in its full form.
+  let pdfAttachment: Attachment | null = null
+  if (wantsPdf(user)) {
+    try {
+      const built = await loadSplitPdf(supabase, split_id)
+      if (built) pdfAttachment = { filename: built.filename, content: Buffer.from(built.bytes), contentType: 'application/pdf' }
+    } catch (err) {
+      console.error('[mail] PDF statement failed, sending the full email instead:', err instanceof Error ? err.message : err)
+    }
+  }
+  const allAttachments = pdfAttachment ? [pdfAttachment, ...attachments] : attachments
+
   const transporter = createTransporter()
   let sent = 0
   const errors: string[] = []
@@ -155,6 +170,7 @@ export async function POST(request: Request) {
       appUrl: APP_URL,
       reminderCount: newReminderCount,
       lastSentAt: prevLastSentAt,
+      compact: !!pdfAttachment,
     })
 
     try {
@@ -163,7 +179,7 @@ export async function POST(request: Request) {
         to: participant.participant_email,
         subject,
         html,
-        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(allAttachments.length > 0 ? { attachments: allAttachments } : {}),
       })
       sent++
     } catch (err: unknown) {

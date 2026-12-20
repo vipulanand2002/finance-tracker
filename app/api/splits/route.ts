@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { sendPushToUser } from '@/lib/push'
+import { removeUnreferencedUrls } from '@/lib/storage-cleanup'
 import { selectPairShares, splitsInvolving, fullyPaidSplitIds, type CloseSplit } from '@/lib/close-balance'
 
 async function getUser() {
@@ -519,7 +520,7 @@ export async function DELETE(request: Request) {
   const id = searchParams.get('id')
 
   // Only the creator can delete the split
-  const { data: split } = await supabase.from('expense_splits').select('id').eq('id', id!).eq('created_by', user.id).maybeSingle()
+  const { data: split } = await supabase.from('expense_splits').select('id, receipt_url, receipt_url_2').eq('id', id!).eq('created_by', user.id).maybeSingle()
   if (!split) return NextResponse.json({ error: 'Not found or not yours to delete' }, { status: 403 })
 
   // Remove the transaction(s) linked to this split so it stops counting in
@@ -534,5 +535,7 @@ export async function DELETE(request: Request) {
     .eq('created_by', user.id)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  // Its receipt files are no longer needed (unless another row still uses the same file)
+  await removeUnreferencedUrls(svc, [split.receipt_url, split.receipt_url_2]).catch(() => 0)
   return NextResponse.json({ success: true })
 }

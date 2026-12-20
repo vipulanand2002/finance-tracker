@@ -52,8 +52,10 @@ export function buildConsolidatedReminderEmail(opts: {
   pendingReceive?: number
   pendingPeople?: { name: string; amount: number }[]
   pendingPayPeople?: { name: string; amount: number }[]
+  /** The itemised expenses are in an attached PDF, so leave the long lists out of the email */
+  compact?: boolean
 }): { subject: string; html: string } {
-  const { recipientName, creatorName, splits, appUrl, oweByPerson = [], amountDue, owedToYouSplits = [], pendingReceive = 0, pendingPeople = [], pendingPayPeople = [] } = opts
+  const { recipientName, creatorName, splits, appUrl, oweByPerson = [], amountDue, owedToYouSplits = [], pendingReceive = 0, pendingPeople = [], pendingPayPeople = [], compact = false } = opts
 
   const displayCreator = capitalize(creatorName)
   const displayRecipient = capitalize(recipientName.split(' ')[0])
@@ -336,10 +338,10 @@ export function buildConsolidatedReminderEmail(opts: {
 
                   ${pendingBlock}
 
-                  <!-- Split cards -->
-                  ${splitCards}
+                  ${compact ? `<p style="margin:0 0 4px;padding:12px 14px;background:#f1f5f9;border-radius:6px;font-size:13px;line-height:1.55;color:#475569;">Every expense behind these numbers is itemised in the attached PDF statement.</p>` : `<!-- Split cards -->
+                  ${splitCards}`}
 
-                  ${splitCount > 1 ? `
+                  ${!compact && splitCount > 1 ? `
                   <!-- Grand total row -->
                   <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:8px;">
                     <tr>
@@ -357,7 +359,7 @@ export function buildConsolidatedReminderEmail(opts: {
                   </table>
                   ` : ''}
 
-                  ${owedCards}
+                  ${compact ? '' : owedCards}
 
                 </td>
               </tr>

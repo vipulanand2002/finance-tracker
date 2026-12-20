@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { removeUnreferencedUrls, sweepOrphans } from '@/lib/storage-cleanup'
 
 // Daily: remove splits that were settled more than 6 months ago, to save space.
 // Splits linked to a trip are never touched. Deleting a split also removes its
@@ -27,20 +28,30 @@ export async function GET(request: Request) {
     .lt('settled_at', cutoff.toISOString())
     .limit(1000)
 
-  if (error) {
-    // settled_at column missing → migration 049 hasn't been run yet; nothing is deleted
-    if (error.message.includes('settled_at')) return NextResponse.json({ deleted: 0, skipped: 'run migration 049_split_settled_at.sql' })
-    return NextResponse.json({ error: error.message }, { status: 500 })
-  }
+  // settled_at column missing → migration 049 hasn't been run yet: no splits are deleted, but the
+  // storage sweep below still runs
+  const missingMigration = !!error && error.message.includes('settled_at')
+  if (error && !missingMigration) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  const ids = (data ?? []).map((r: { id: string }) => r.id)
+  const ids = missingMigration ? [] : (data ?? []).map((r: { id: string }) => r.id)
   let deleted = 0
+  let filesRemoved = 0
   for (let i = 0; i < ids.length; i += BATCH) {
     const chunk = ids.slice(i, i + BATCH)
+    // Note the receipt files first, delete the splits, then remove files nothing else uses
+    const { data: withFiles } = await supabase.from('expense_splits').select('receipt_url, receipt_url_2').in('id', chunk)
     const { error: delErr } = await supabase.from('expense_splits').delete().in('id', chunk)
     if (delErr) return NextResponse.json({ error: delErr.message, deleted }, { status: 500 })
     deleted += chunk.length
+    filesRemoved += await removeUnreferencedUrls(supabase, (withFiles ?? []).flatMap((r: { receipt_url: string | null; receipt_url_2: string | null }) => [r.receipt_url, r.receipt_url_2]))
   }
 
-  return NextResponse.json({ deleted, olderThan: cutoff.toISOString() })
+  // Once a week (Sundays, UTC), also remove files no row refers to (abandoned uploads, replaced card pictures)
+  let storage: Awaited<ReturnType<typeof sweepOrphans>> | null = null
+  if (new Date().getUTCDay() === 0 || new URL(request.url).searchParams.get('storage') === '1') {
+    storage = await sweepOrphans(supabase)
+    console.log('[cleanup] storage sweep:', JSON.stringify(storage))
+  }
+
+  return NextResponse.json({ deleted, filesRemoved, olderThan: cutoff.toISOString(), storage, ...(missingMigration ? { skippedSplits: 'run migration 049_split_settled_at.sql' } : {}) })
 }

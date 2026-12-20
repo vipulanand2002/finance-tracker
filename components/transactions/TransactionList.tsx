@@ -19,8 +19,9 @@ import {
 import {
   Plus, Search, MoreHorizontal, Pencil, Trash2, FileUp, AlertTriangle,
   ChevronDown, ChevronRight, CreditCard, Smartphone, Loader2, BookUser,
-  Building2, ArrowUpDown, SplitSquareVertical, Download,
+  Building2, ArrowUpDown, SplitSquareVertical, Download, FileText,
 } from 'lucide-react'
+import SendPdfDialog from '@/components/pdf/SendPdfDialog'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
 import TransactionModal from './TransactionModal'
@@ -83,6 +84,7 @@ export default function TransactionList() {
   const [sortBy, setSortBy] = useState<SortBy>('date-desc')
   const [modalOpen, setModalOpen] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
   const [editing, setEditing] = useState<Transaction | null>(null)
   const [expandedCards, setExpandedCards] = useState<Set<string>>(new Set())
   const [view, setView] = useState<View>(() => {
@@ -545,6 +547,9 @@ export default function TransactionList() {
             <Button variant="outline" onClick={exportToExcel} className="h-8 w-8 p-0 sm:w-auto sm:px-2.5 sm:gap-1.5" title="Export to Excel">
               <Download className="w-4 h-4" /><span className="hidden sm:inline text-xs">Export</span>
             </Button>
+            <Button variant="outline" onClick={() => setReportOpen(true)} className="h-8 w-8 p-0" title="Export or email a PDF report of what's shown" disabled={transactions.length === 0}>
+              <FileText className="w-4 h-4" />
+            </Button>
             <Button variant="outline" onClick={() => setPdfOpen(true)} className="h-8 w-8 p-0" title="Import PDF">
               <FileUp className="w-4 h-4" />
             </Button>
@@ -627,6 +632,25 @@ export default function TransactionList() {
           )}
         </CardContent>
       </Card>
+
+      {/* ── PDF report (download / email) ── */}
+      <SendPdfDialog
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        heading="PDF report"
+        description={`${transactions.length} transaction${transactions.length !== 1 ? 's' : ''} exactly as listed now (same filters and order).`}
+        request={{
+          kind: 'transactions',
+          ids: transactions.map(t => t.id),
+          title: 'Transactions report',
+          subtitle: [
+            selectedMonth !== 'all' ? (MONTH_OPTIONS.find(o => o.value === selectedMonth)?.label ?? selectedMonth) : 'All time',
+            typeFilter !== 'all' ? (typeFilter === 'expense' ? 'Expenses' : 'Income') : null,
+            categoryFilter !== 'all' ? categoryFilter : null,
+            search ? `matching "${search}"` : null,
+          ].filter(Boolean).join(' - '),
+        }}
+      />
 
       {/* ── Delete confirmation ── */}
       {confirmOpen && (

@@ -1,4 +1,4 @@
-import { User, Lock, ListOrdered, Bell, Smartphone, type LucideIcon } from 'lucide-react'
+import { User, Lock, ListOrdered, Bell, Smartphone, Mail, type LucideIcon } from 'lucide-react'
 
 export interface SettingsSection {
   key: string
@@ -53,5 +53,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     description: 'Install the app and add quick-add shortcuts',
     pageDescription: 'Add Finance Tracker and one-tap shortcuts to your phone’s home screen.',
     icon: Smartphone,
+  },
+  {
+    key: 'emails',
+    href: '/settings/emails',
+    title: 'Emails & PDFs',
+    description: 'Send details as a PDF instead of a long email',
+    pageDescription: 'Choose whether reminders carry their details in an attached PDF statement.',
+    icon: Mail,
   },
 ]

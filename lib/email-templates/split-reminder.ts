@@ -53,8 +53,10 @@ export function buildSplitReminderEmail(opts: {
   appUrl: string
   reminderCount?: number
   lastSentAt?: string | null
+  /** The full details are in an attached PDF, so leave the participant list out */
+  compact?: boolean
 }): { subject: string; html: string } {
-  const { recipientName, creatorName, split, amountOwed, allParticipants, appUrl, reminderCount, lastSentAt } = opts
+  const { recipientName, creatorName, split, amountOwed, allParticipants, appUrl, reminderCount, lastSentAt, compact = false } = opts
 
   const displayCreator = capitalize(creatorName)
   const displayRecipient = capitalize(recipientName.split(' ')[0])
@@ -178,11 +180,11 @@ export function buildSplitReminderEmail(opts: {
                     </tr>
                   </table>
 
-                  <!-- Participants -->
+                  ${compact ? `<p style="margin:0 0 4px;padding:12px 14px;background:#f1f5f9;border-radius:6px;font-size:13px;line-height:1.55;color:#475569;">Who owes what, and what has been paid so far, is in the attached PDF statement.</p>` : `<!-- Participants -->
                   <p style="margin:0 0 2px;font-size:11px;font-weight:600;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;">All Participants</p>
                   <table width="100%" cellpadding="0" cellspacing="0" border="0">
                     <tbody>${participantRows}</tbody>
-                  </table>
+                  </table>`}
 
                 </td>
               </tr>

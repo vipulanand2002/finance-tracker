@@ -12,7 +12,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useRouter } from 'next/navigation'
-import { Plus, CheckCircle2, Circle, Trash2, Users, Mail, Loader2, Pencil, Paperclip, Scale, CheckSquare, Square, ListChecks, X } from 'lucide-react'
+import { Plus, CheckCircle2, Circle, Trash2, Users, Mail, Loader2, Pencil, Paperclip, Scale, CheckSquare, Square, ListChecks, X, FileText } from 'lucide-react'
+import SendPdfDialog from '@/components/pdf/SendPdfDialog'
 import { formatCurrency, cn } from '@/lib/utils'
 import { fetchProfileNames } from '@/lib/profile-names'
 import { type EditingSplit } from '@/components/splits/SplitModal'
@@ -79,6 +80,7 @@ const SplitCard = memo(function SplitCard({
   sendingReminder, onTogglePaid, onSettle, onDelete, onSendReminder, onEdit, profileNames,
   selecting = false, selected = false, onToggleSelect,
 }: SplitCardProps) {
+  const [pdfOpen, setPdfOpen] = useState(false)
   const paid = split.split_participants.filter(p => p.is_paid).length
   const total = split.split_participants.length
   const isCreator = !!myId && split.created_by === myId
@@ -205,6 +207,9 @@ const SplitCard = memo(function SplitCard({
             )}
           </div>
           <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-muted-foreground" onClick={() => setPdfOpen(true)} title="Download or email a PDF statement of this split">
+              <FileText className="w-3.5 h-3.5 mr-1" />PDF
+            </Button>
             {isCreator && !split.is_settled && split.split_participants.some(p => !p.is_paid && p.participant_email) && (
               <Button
                 size="sm"
@@ -230,6 +235,13 @@ const SplitCard = memo(function SplitCard({
           </div>
         </div>
       </CardContent>
+      <SendPdfDialog
+        open={pdfOpen}
+        onClose={() => setPdfOpen(false)}
+        heading="Split statement"
+        description={`${split.title} — who owes what, as it stands now.`}
+        request={{ kind: 'split', id: split.id }}
+      />
     </Card>
   )
 })
