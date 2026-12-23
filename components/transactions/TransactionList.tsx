@@ -28,6 +28,8 @@ import TransactionModal from './TransactionModal'
 import PDFImport from './PDFImport'
 import type { Transaction } from '@/types'
 
+const PAGE_LIMIT = 100
+
 const ALL_CATEGORIES = [...new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])]
 
 interface CardInfo { id: string; card_name: string }
@@ -99,6 +101,14 @@ export default function TransactionList() {
   // Sorted derived state — no re-fetch needed when sort changes
   const transactions = useMemo(() => applySort(rawTransactions, sortBy), [rawTransactions, sortBy])
 
+  // Only the newest PAGE_LIMIT rows are rendered until the user expands the list
+  const [showAll, setShowAll] = useState(false)
+  const visible = useMemo(
+    () => (showAll ? transactions : transactions.slice(0, PAGE_LIMIT)),
+    [transactions, showAll],
+  )
+  const hiddenCount = transactions.length - visible.length
+
   function changeView(v: View) {
     setView(v); localStorage.setItem('ft_tx_view', v)
     setSelectedIds(new Set()); setExpandedCards(new Set())
@@ -139,6 +149,7 @@ export default function TransactionList() {
   }, [fetchTransactions, search])
 
   useEffect(() => { setSelectedIds(new Set()) }, [typeFilter, categoryFilter, search, view, selectedMonth])
+  useEffect(() => { setShowAll(false) }, [typeFilter, categoryFilter, search, view, selectedMonth])
 
   const cardNameMap = new Map(cards.map(c => [c.id, c.card_name]))
 
@@ -146,7 +157,7 @@ export default function TransactionList() {
   const groupedItems = useMemo((): ListItem[] => {
     if (view !== 'card') return []
     const groupMap = new Map<string, { cardId: string; month: string; txs: Transaction[] }>()
-    for (const tx of transactions) {
+    for (const tx of visible) {
       if (!tx.card_id) continue
       const month = tx.date.slice(0, 7)
       const key = `${tx.card_id}-${month}`
@@ -169,14 +180,14 @@ export default function TransactionList() {
     })
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transactions, cards, view, sortBy])
+  }, [visible, cards, view, sortBy])
 
   // Selectable IDs
   const selectableIds = useMemo(() =>
     view === 'card'
       ? groupedItems.flatMap(i => i.kind === 'card-group' && expandedCards.has(i.groupKey) ? i.txs.map(t => t.id) : [])
-      : transactions.map(t => t.id),
-  [view, groupedItems, expandedCards, transactions])
+      : visible.map(t => t.id),
+  [view, groupedItems, expandedCards, visible])
 
   const allSelected = selectableIds.length > 0 && selectableIds.every(id => selectedIds.has(id))
   const someSelected = selectedIds.size > 0
@@ -595,13 +606,13 @@ export default function TransactionList() {
                   <div className="flex items-center gap-3 px-4 py-2.5 border-b bg-muted/30">
                     <input type="checkbox" className="w-4 h-4 rounded accent-primary cursor-pointer" checked={allSelected} onChange={toggleSelectAll} />
                     <span className="text-xs text-muted-foreground">
-                      {allSelected ? 'Deselect all' : `Select all (${transactions.length})`}
+                      {allSelected ? 'Deselect all' : `Select all (${visible.length})`}
                     </span>
                   </div>
                 )}
                 {view === 'card'
                   ? groupedItems.map(i => i.kind === 'card-group' && <MobileCardGroupRow key={i.groupKey} item={i} />)
-                  : transactions.map(t => <MobileRow key={t.id} t={t} showCard={view === 'consolidated'} />)
+                  : visible.map(t => <MobileRow key={t.id} t={t} showCard={view === 'consolidated'} />)
                 }
               </div>
 
@@ -624,10 +635,24 @@ export default function TransactionList() {
                 <TableBody>
                   {view === 'card'
                     ? groupedItems.map(i => i.kind === 'card-group' && <CardGroupRow key={i.groupKey} item={i} />)
-                    : transactions.map(t => <DesktopRow key={t.id} t={t} showCard={view === 'consolidated'} />)
+                    : visible.map(t => <DesktopRow key={t.id} t={t} showCard={view === 'consolidated'} />)
                   }
                 </TableBody>
               </Table>
+
+              {/* Show more / fewer */}
+              {transactions.length > PAGE_LIMIT && (
+                <div className="flex flex-col items-center gap-1 border-t px-4 py-3">
+                  <p className="text-xs text-muted-foreground">
+                    {showAll
+                      ? `Showing all ${transactions.length} transactions`
+                      : `Showing the latest ${visible.length} of ${transactions.length} transactions`}
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setShowAll(s => !s)}>
+                    {showAll ? 'Show only latest 100' : `Show all (${hiddenCount} more)`}
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </CardContent>
