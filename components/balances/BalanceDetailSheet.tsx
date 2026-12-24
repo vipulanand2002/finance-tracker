@@ -14,6 +14,7 @@ import { pairPaidEvents, closedOnMySide } from '@/lib/settlement-history'
 import SplitModal, { type EditingSplit } from '@/components/splits/SplitModal'
 import TransactionModal from '@/components/transactions/TransactionModal'
 import type { Transaction } from '@/types'
+import { taggedAmount } from '@/lib/discount'
 
 export interface BalanceCounterparty {
   name: string
@@ -166,7 +167,7 @@ export default function BalanceDetailSheet({ open, onClose, counterparty, onChan
       }
     }
   }
-  const txnOwed = txns.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0)
+  const txnOwed = txns.filter(t => t.type === 'expense').reduce((s, t) => s + taggedAmount(t), 0)
   const txnReceived = txns.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0)
   const paidToThem = payments.filter(p => p.kind !== 'charge').reduce((s, p) => s + p.amount, 0)
   const chargedToThem = payments.filter(p => p.kind === 'charge').reduce((s, p) => s + p.amount, 0)
@@ -336,9 +337,14 @@ export default function BalanceDetailSheet({ open, onClose, counterparty, onChan
                           <p className="text-xs text-muted-foreground">{format(new Date(t.date + 'T00:00:00'), 'dd MMM yyyy')} · {t.category}</p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className={`text-sm font-semibold ${t.type === 'income' ? 'text-emerald-600' : 'text-amber-600'}`}>
-                            {t.type === 'income' ? '+' : ''}{formatCurrency(t.amount)}
-                          </span>
+                          <div className="text-right">
+                            <span className={`text-sm font-semibold ${t.type === 'income' ? 'text-emerald-600' : 'text-amber-600'}`}>
+                              {t.type === 'income' ? '+' : ''}{formatCurrency(taggedAmount(t))}
+                            </span>
+                            {t.type === 'expense' && taggedAmount(t) !== t.amount && (
+                              <p className="text-[10px] text-muted-foreground leading-tight">after discount · bill {formatCurrency(t.amount)}</p>
+                            )}
+                          </div>
                           <button onClick={e => { e.stopPropagation(); setEditingTx(t) }} title="Edit" className="text-muted-foreground hover:text-foreground"><Pencil className="w-3.5 h-3.5" /></button>
                         </div>
                       </div>

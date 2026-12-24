@@ -17,6 +17,8 @@ import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, TRIP_EXPENSE_CATEGORIES } from '
 import { ManageCategories } from '@/components/categories/ManageCategories'
 import { formatCurrency } from '@/lib/utils'
 import SplitModal from '@/components/splits/SplitModal'
+import DiscountRefundFields from '@/components/transactions/DiscountRefundFields'
+import { chargeableAmount, type DiscountType } from '@/lib/discount'
 import SplitEditor, { amountsFor, autoBalanceExact, mkParticipant, round2, type SplitMode, type SplitParticipant as Participant } from '@/components/splits/SplitEditor'
 import type { Transaction, Trip, Contact, Friend } from '@/types'
 import { createClient as createBrowserClient } from '@/lib/supabase/client'
@@ -77,6 +79,9 @@ function buildEmptyForm(tripId?: string | null, cardId?: string | null, accountI
     contact_ids: [] as string[],
     card_id: cardId ?? null,
     account_id: accountId ?? null,
+    discount_type: null as DiscountType | null,
+    discount_value: '',
+    expected_refund: false,
   }
 }
 
@@ -204,6 +209,9 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
           : transaction.contact_id ? [transaction.contact_id] : [],
         card_id: transaction.card_id ?? null,
         account_id: transaction.account_id ?? null,
+        discount_type: (transaction.discount_type ?? null) as DiscountType | null,
+        discount_value: transaction.discount_value ? String(transaction.discount_value) : '',
+        expected_refund: !!transaction.expected_refund,
       }
       const hasSplit = !!transaction.split_id
       setForm(populated)
@@ -388,7 +396,9 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
     return inInv || inMem
   }
 
-  const splitTotal = parseFloat(form.amount) || 0
+  // Friends and splits are charged the discounted amount; the transaction keeps the original
+  const origAmount = parseFloat(form.amount) || 0
+  const splitTotal = chargeableAmount(origAmount, form.discount_type, form.discount_value)
   const percentSum = round2(participants.reduce((s, p) => s + (parseFloat(p.percent) || 0), 0))
 
   async function doSubmit() {
@@ -406,7 +416,7 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
     if (onBehalfContactId && !transaction) {
       let obSplit: { title?: string; participants: { name: string; email?: string; amount: number }[] } | undefined
       if (splitEnabled && form.type === 'expense') {
-        const amts = amountsFor(splitMode, participants, parseFloat(form.amount) || 0)
+        const amts = amountsFor(splitMode, participants, splitTotal)
         const rows = participants
           .map((p, i) => ({ name: p.name.trim(), email: p.email.trim() || undefined, amount: round2(amts[i] || 0) }))
           .filter(r => r.name && r.amount > 0)
@@ -454,7 +464,7 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
     // Validate inline split before touching the network
     let splitRows: { name: string; email: string; amount: number }[] = []
     if (splitEnabled && !linkedSplitId && form.type === 'expense') {
-      const amts = amountsFor(splitMode, participants, parseFloat(form.amount) || 0)
+      const amts = amountsFor(splitMode, participants, splitTotal)
       splitRows = participants
         .map((p, i) => ({ name: p.name.trim(), email: p.email.trim(), amount: round2(amts[i] || 0) }))
         .filter(r => r.name && r.amount > 0)
@@ -486,6 +496,9 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
         card_id: form.card_id || null,
         account_id: form.account_id || null,
         split_id: linkedSplitId || null,
+        discount_type: form.type === 'expense' && !isCardPayment ? form.discount_type : null,
+        discount_value: form.type === 'expense' && !isCardPayment && form.discount_type ? parseFloat(form.discount_value) || null : null,
+        expected_refund: form.type === 'expense' && !isCardPayment ? form.expected_refund : false,
       }
       const url = transaction ? `/api/transactions?id=${transaction.id}` : '/api/transactions'
       const method = transaction ? 'PUT' : 'POST'
@@ -501,7 +514,7 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
       if (splitEnabled && !linkedSplitId && form.type === 'expense' && splitRows.length > 0) {
         const splitPayload = {
           title: form.description?.trim() || form.category,
-          total_amount: parseFloat(form.amount),
+          total_amount: splitTotal,
           category: form.category,
           description: form.description || null,
           date: form.date,
@@ -613,7 +626,7 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
                   // Exact mode stores per-row amounts, so re-split the leftover
                   // across untouched rows when the total changes.
                   if (splitMode === 'exact') {
-                    setParticipants(prev => autoBalanceExact(prev, parseFloat(e.target.value) || 0))
+                    setParticipants(prev => autoBalanceExact(prev, chargeableAmount(parseFloat(e.target.value) || 0, form.discount_type, form.discount_value)))
                   }
                 }}
                 required
@@ -944,6 +957,28 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
               </div>
             )}
 
+            {/* Discount (lowers what friends / splits are charged) + expected refund */}
+            {!onBehalfContactId && form.type === 'expense' && !isCardPayment && (
+              <div className="rounded-lg border p-3">
+                <DiscountRefundFields
+                  idPrefix="tx"
+                  amount={origAmount}
+                  showDiscount={!walletMode}
+                  discountType={form.discount_type}
+                  discountValue={form.discount_value}
+                  onDiscountChange={(type, value) => {
+                    setForm(prev => ({ ...prev, discount_type: type, discount_value: type ? value : '' }))
+                    // Exact mode stores per-row amounts: re-balance them to the new chargeable total
+                    if (splitMode === 'exact') {
+                      setParticipants(prev => autoBalanceExact(prev, chargeableAmount(origAmount, type, type ? value : '')))
+                    }
+                  }}
+                  expectedRefund={form.expected_refund}
+                  onRefundChange={v => set('expected_refund', v)}
+                />
+              </div>
+            )}
+
             {!onBehalfContactId && (
               <div className="flex items-center gap-2">
                 <input
@@ -1054,7 +1089,7 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
               onClose()
             }}
             defaultTitle={form.description || undefined}
-            defaultAmount={form.amount || undefined}
+            defaultAmount={splitTotal > 0 ? String(splitTotal) : undefined}
             defaultDate={form.date}
             defaultCategory={form.category || undefined}
             defaultCardId={form.card_id}

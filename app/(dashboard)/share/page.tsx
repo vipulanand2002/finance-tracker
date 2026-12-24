@@ -14,6 +14,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { parseSms, matchCard, matchAccount, type ParsedSms, type MatchableCard, type MatchableAccount, type MatchHow } from '@/lib/parse-sms'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
+import DiscountRefundFields from '@/components/transactions/DiscountRefundFields'
+import type { DiscountType } from '@/lib/discount'
 import { ArrowDownCircle, ArrowUpCircle, Smartphone, Sparkles, Loader2, AlertTriangle, CreditCard, Wallet } from 'lucide-react'
 
 const NONE = '__none__'
@@ -61,6 +63,9 @@ function ShareContent() {
   const [cardHow, setCardHow] = useState<MatchHow>(null)
   const [accountHow, setAccountHow] = useState<MatchHow>(null)
   const [saving, setSaving] = useState(false)
+  const [discountType, setDiscountType] = useState<DiscountType | null>(null)
+  const [discountValue, setDiscountValue] = useState('')
+  const [expectedRefund, setExpectedRefund] = useState(false)
   const [nearby, setNearby] = useState<ExistingTx[]>([])
 
   // Fill the form from a parse result, matching the message to your cards & accounts
@@ -193,6 +198,9 @@ function ShareContent() {
           is_recurring: false,
           card_id: cardId,
           account_id: accountId,
+          discount_type: type === 'expense' && !isCardPayment ? discountType : null,
+          discount_value: type === 'expense' && !isCardPayment && discountType ? parseFloat(discountValue) || null : null,
+          expected_refund: type === 'expense' && !isCardPayment ? expectedRefund : false,
         }),
       })
       if (!res.ok) throw new Error('Failed to save')
@@ -371,6 +379,20 @@ function ShareContent() {
               <Label className="text-xs">Date</Label>
               <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
+
+            {type === 'expense' && !isCardPayment && (
+              <div className="rounded-lg border p-3">
+                <DiscountRefundFields
+                  idPrefix="share"
+                  amount={parseFloat(amount) || 0}
+                  discountType={discountType}
+                  discountValue={discountValue}
+                  onDiscountChange={(t, v) => { setDiscountType(t); setDiscountValue(t ? v : '') }}
+                  expectedRefund={expectedRefund}
+                  onRefundChange={setExpectedRefund}
+                />
+              </div>
+            )}
 
             {duplicate && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex gap-1.5">

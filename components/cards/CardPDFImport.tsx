@@ -16,6 +16,8 @@ import {
 import { formatCurrency } from '@/lib/utils'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '@/lib/constants'
 import { createClient } from '@/lib/supabase/client'
+import DiscountRefundFields from '@/components/transactions/DiscountRefundFields'
+import { chargeableAmount, type DiscountType } from '@/lib/discount'
 import SplitEditor, { amountsFor, mkParticipant, round2, type SplitMode, type SplitParticipant } from '@/components/splits/SplitEditor'
 import type { Trip, Friend as FullFriend } from '@/types'
 
@@ -33,6 +35,9 @@ interface EditableTx {
   split_enabled: boolean
   split_mode: SplitMode
   split_participants: SplitParticipant[]
+  discount_type: DiscountType | null
+  discount_value: string
+  expected_refund: boolean
   selected: boolean
   expanded: boolean
 }
@@ -180,8 +185,8 @@ export default function CardPDFImport({ open, onClose, onImported, cardId, cardN
       }
 
       const parsed: EditableTx[] = data.transactions.map(
-        (t: Omit<EditableTx, 'note' | 'trip_id' | 'contact_id' | 'selected' | 'expanded'>) => ({
-          ...t, note: '', trip_id: null, contact_id: null, split_enabled: false, split_mode: 'equal' as SplitMode, split_participants: [], selected: true, expanded: false,
+        (t: Omit<EditableTx, 'note' | 'trip_id' | 'contact_id' | 'selected' | 'expanded' | 'discount_type' | 'discount_value' | 'expected_refund'>) => ({
+          ...t, note: '', trip_id: null, contact_id: null, split_enabled: false, split_mode: 'equal' as SplitMode, split_participants: [], discount_type: null, discount_value: '', expected_refund: false, selected: true, expanded: false,
         })
       )
       setTransactions(parsed)
@@ -275,6 +280,9 @@ export default function CardPDFImport({ open, onClose, onImported, cardId, cardN
             trip_id: t.trip_id ?? null,
             contact_id: t.contact_id ?? null,
             card_id: cardId ?? null,
+            discount_type: t.type === 'expense' ? t.discount_type : null,
+            discount_value: t.type === 'expense' && t.discount_type ? parseFloat(t.discount_value) || null : null,
+            expected_refund: t.type === 'expense' ? t.expected_refund : false,
           }),
         })
         if (res.ok) {
@@ -282,7 +290,8 @@ export default function CardPDFImport({ open, onClose, onImported, cardId, cardN
           const created = await res.json().catch(() => null)
           // Create a split if requested
           if (t.split_enabled && t.split_participants.length > 0) {
-            const amts = amountsFor(t.split_mode, t.split_participants, t.amount)
+            const chargeTotal = chargeableAmount(t.amount, t.discount_type, t.discount_value)
+            const amts = amountsFor(t.split_mode, t.split_participants, chargeTotal)
             const validParticipants = t.split_participants
               .map((p, i) => ({ name: p.name.trim(), email: p.email.trim(), amount: round2(amts[i] || 0) }))
               .filter(p => p.name && p.amount > 0)
@@ -292,7 +301,7 @@ export default function CardPDFImport({ open, onClose, onImported, cardId, cardN
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   title: t.description,
-                  total_amount: t.amount,
+                  total_amount: chargeTotal,
                   category: t.category,
                   date: t.date,
                   contact_id: t.contact_id ?? null,
@@ -665,6 +674,22 @@ export default function CardPDFImport({ open, onClose, onImported, cardId, cardN
                                   )}
                                 </div>
 
+                                {/* Discount (what friends / splits are charged) + expected refund */}
+                                {tx.type === 'expense' && (
+                                  <div className="pt-1 border-t">
+                                    <DiscountRefundFields
+                                      compact
+                                      idPrefix={`imp-${absIdx}`}
+                                      amount={tx.amount}
+                                      discountType={tx.discount_type}
+                                      discountValue={tx.discount_value}
+                                      onDiscountChange={(type, value) => updateTx(absIdx, { discount_type: type, discount_value: type ? value : '' })}
+                                      expectedRefund={tx.expected_refund}
+                                      onRefundChange={v => updateTx(absIdx, { expected_refund: v })}
+                                    />
+                                  </div>
+                                )}
+
                                 {/* Split — for expense transactions */}
                                 {tx.type === 'expense' && (
                                   <div className="space-y-1.5 pt-1 border-t">
@@ -690,7 +715,7 @@ export default function CardPDFImport({ open, onClose, onImported, cardId, cardN
                                     </div>
                                     {tx.split_enabled && (
                                       <SplitEditor
-                                        total={tx.amount}
+                                        total={chargeableAmount(tx.amount, tx.discount_type, tx.discount_value)}
                                         value={{ mode: tx.split_mode, participants: tx.split_participants }}
                                         onChange={v => updateTx(absIdx, { split_mode: v.mode, split_participants: v.participants })}
                                         friends={friends as unknown as FullFriend[]}

@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { chargeableAmount } from '@/lib/discount'
 
 async function getUser() {
   const supabase = await createClient()
@@ -19,7 +20,7 @@ interface AuthUser { id: string; email?: string | null }
 async function syncTaggedTransactions(
   supabase: SupaClient,
   user: AuthUser,
-  tx: { id: string; amount: number; description: string | null; date: string; type: string },
+  tx: { id: string; amount: number; description: string | null; date: string; type: string; discount_type?: string | null; discount_value?: number | null },
   contactIds: string[],
 ) {
   try {
@@ -57,7 +58,8 @@ async function syncTaggedTransactions(
         from_email: user.email ?? null,
         to_email: c.email!.toLowerCase(),
         to_user_id: byEmail.get(c.email!.toLowerCase())!.id,
-        amount: tx.amount,
+        // Friends are charged the discounted amount; the transaction itself keeps the original
+        amount: tx.type === 'expense' ? chargeableAmount(Number(tx.amount), tx.discount_type, tx.discount_value) : tx.amount,
         description: tx.description,
         date: tx.date,
         transaction_id: tx.id,
@@ -68,6 +70,30 @@ async function syncTaggedTransactions(
   } catch {
     // tagged_payments table not migrated yet — ignore
   }
+}
+
+
+// Discount / expected-refund columns (migration 051). Applied only when the body
+// carries them, and stripped again if the migration hasn't been run yet.
+const DISCOUNT_REFUND_COLS = ['discount_type', 'discount_value', 'expected_refund', 'refund_tx_id', 'refund_received_at']
+function applyDiscountRefund(target: Record<string, unknown>, body: Record<string, unknown>) {
+  if (body.discount_type !== undefined || body.discount_value !== undefined) {
+    const t = body.discount_type === 'percent' || body.discount_type === 'amount' ? body.discount_type : null
+    const v = Number(body.discount_value)
+    target.discount_type = t && v > 0 ? t : null
+    target.discount_value = t && v > 0 ? v : null
+  }
+  if (body.expected_refund !== undefined) {
+    target.expected_refund = !!body.expected_refund
+    // Un-ticking the box also forgets any refund that had been matched
+    if (!body.expected_refund) { target.refund_tx_id = null; target.refund_received_at = null }
+  }
+}
+function missingDiscountRefundColumn(error: { message?: string } | null) {
+  return !!error?.message && DISCOUNT_REFUND_COLS.some(c => error.message!.includes(c))
+}
+function stripDiscountRefund(target: Record<string, unknown>) {
+  for (const c of DISCOUNT_REFUND_COLS) delete target[c]
 }
 
 export async function GET(request: Request) {
@@ -86,6 +112,7 @@ export async function GET(request: Request) {
   const hasCard = searchParams.get('has_card') === 'true'
   const contactId = searchParams.get('contact_id')
   const accountId = searchParams.get('account_id')
+  const expectedRefund = searchParams.get('expected_refund') === 'true'
 
   // For trip-scoped queries: RLS handles visibility (own txs + trip participant txs)
   // For all other queries: restrict to own transactions only
@@ -106,10 +133,13 @@ export async function GET(request: Request) {
     else if (hasCard) query = query.not('card_id', 'is', null)
     if (contactId) query = query.or(`contact_id.eq.${contactId},contact_ids.cs.{${contactId}}`)
     if (accountId) query = query.eq('account_id', accountId)
+    if (expectedRefund) query = query.eq('expected_refund', true)
   }
 
   const { data, error } = await query
 
+  // Refund tracking not migrated yet (051): nothing is marked as expecting a refund
+  if (error && expectedRefund && missingDiscountRefundColumn(error)) return NextResponse.json([])
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json(data)
 }
@@ -142,9 +172,14 @@ export async function POST(request: Request) {
   if (body.contact_ids !== undefined) payload.contact_ids = body.contact_ids ?? []
   // Wallet / account it was paid from (migration 046)
   if (body.account_id !== undefined) payload.account_id = body.account_id ?? null
+  applyDiscountRefund(payload, body)
 
   // First attempt with all fields; if schema cache error, retry without contact columns
   let { data, error } = await supabase.from('transactions').insert(payload).select().single()
+  if (missingDiscountRefundColumn(error)) {
+    stripDiscountRefund(payload)
+    ;({ data, error } = await supabase.from('transactions').insert(payload).select().single())
+  }
   if (error?.message?.includes('account_id')) {
     delete payload.account_id
     ;({ data, error } = await supabase.from('transactions').insert(payload).select().single())
@@ -197,8 +232,13 @@ export async function PUT(request: Request) {
   if (body.contact_id !== undefined) patch.contact_id = body.contact_id ?? null
   if (body.contact_ids !== undefined) patch.contact_ids = body.contact_ids ?? []
   if (body.account_id !== undefined) patch.account_id = body.account_id ?? null
+  applyDiscountRefund(patch, body)
 
   let { data, error } = await supabase.from('transactions').update(patch).eq('id', id).eq('user_id', user.id).select().single()
+  if (missingDiscountRefundColumn(error)) {
+    stripDiscountRefund(patch)
+    ;({ data, error } = await supabase.from('transactions').update(patch).eq('id', id).eq('user_id', user.id).select().single())
+  }
   if (error?.message?.includes('account_id')) {
     delete patch.account_id
     ;({ data, error } = await supabase.from('transactions').update(patch).eq('id', id).eq('user_id', user.id).select().single())
@@ -229,10 +269,17 @@ export async function PATCH(request: Request) {
   const patch: Record<string, unknown> = {}
   if (body.split_id !== undefined) patch.split_id = body.split_id ?? null
   if (body.trip_id !== undefined) patch.trip_id = body.trip_id ?? null
+  // Refund tracking: mark/unmark as expected, or record which income was the refund
+  if (body.expected_refund !== undefined) applyDiscountRefund(patch, { expected_refund: body.expected_refund })
+  if (body.refund_tx_id !== undefined) patch.refund_tx_id = body.refund_tx_id ?? null
+  if (body.refund_received_at !== undefined) patch.refund_received_at = body.refund_received_at ?? null
 
   if (Object.keys(patch).length === 0) return NextResponse.json({ error: 'Nothing to patch' }, { status: 400 })
 
   const { data, error } = await supabase.from('transactions').update(patch).eq('id', id).eq('user_id', user.id).select().single()
+  if (missingDiscountRefundColumn(error)) {
+    return NextResponse.json({ error: 'Refund tracking needs migration 051 (discount & refund columns) — run it in Supabase first.' }, { status: 409 })
+  }
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json(data)
 }

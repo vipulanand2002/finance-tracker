@@ -14,6 +14,14 @@ export interface Transaction {
   account_id?: string | null
   split_id: string | null
   is_discrete: boolean
+  /** Discount that lowers what tagged friends / splits are charged; `amount` stays the original (migration 051) */
+  discount_type?: 'percent' | 'amount' | null
+  discount_value?: number | null
+  /** Waiting for money back; listed in Balances → Refunds (migration 051) */
+  expected_refund?: boolean
+  /** Income transaction that turned out to be the refund (link only, no effect on totals) */
+  refund_tx_id?: string | null
+  refund_received_at?: string | null
   contact_id: string | null
   contact_ids?: string[] | null
   created_at: string

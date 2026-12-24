@@ -1,5 +1,6 @@
 'use client'
 
+import { taggedAmount } from '@/lib/discount'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import dynamic from 'next/dynamic'
 import { createClient } from '@/lib/supabase/client'
@@ -67,6 +68,8 @@ interface TaggedTxn {
   date: string
   created_at?: string
   split_id: string | null
+  discount_type?: string | null
+  discount_value?: number | null
 }
 
 interface FriendForm { name: string; email: string; notes: string }
@@ -452,7 +455,7 @@ export default function FriendsPage() {
   // Only amounts recorded since the last settlement count (earlier ones are closed)
   const freshTxns = taggedTxns.filter(t => Date.parse(t.created_at ?? `${t.date}T00:00:00Z`) > settledSince)
   const freshPayments = taggedPayments.filter(p => Date.parse(p.created_at ?? `${p.date ?? ''}T00:00:00Z`) > settledSince)
-  const txnOwed = freshTxns.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0)
+  const txnOwed = freshTxns.filter(t => t.type === 'expense').reduce((sum, t) => sum + taggedAmount(t), 0)
   const txnReceived = freshTxns.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0)
   // Cross-user tagged payments (same as the Balances tab):
   //   'charge' → they paid for you (you owe them more) · else → you paid them (reduces it)

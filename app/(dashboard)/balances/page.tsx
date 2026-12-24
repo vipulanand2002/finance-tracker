@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react'
 import dynamic from 'next/dynamic'
 import { formatCurrency } from '@/lib/utils'
 import { fetchProfileNames } from '@/lib/profile-names'
+import { taggedAmount } from '@/lib/discount'
 import { pairShares, buildPersonHistory, closedOnMySide, type PairShare, type TaggedItem, type SettlementRound, type SettlementRecord } from '@/lib/settlement-history'
 import { format, formatDistanceToNow } from 'date-fns'
 import { ArrowUpRight, ArrowDownLeft, CheckCircle2, Loader2, Send, X, Plus, ChevronRight } from 'lucide-react'
@@ -12,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toast } from 'sonner'
 
 const TransactionModal = dynamic(() => import('@/components/transactions/TransactionModal'), { ssr: false })
+const RefundsPanel = dynamic(() => import('@/components/balances/RefundsPanel'), { ssr: false })
 const BalanceDetailSheet = dynamic(() => import('@/components/balances/BalanceDetailSheet'), { ssr: false })
 import type { BalanceCounterparty } from '@/components/balances/BalanceDetailSheet'
 
@@ -87,6 +89,7 @@ export default function BalancesPage() {
   const [confirmClose, setConfirmClose] = useState<string | null>(null)  // contact id pending confirmation
   const [closing, setClosing] = useState<string | null>(null)
   const [addExpenseFor, setAddExpenseFor] = useState<FriendBalance | null>(null)
+  const [refundCount, setRefundCount] = useState<number | null>(null)  // refunds still waiting
   const [detailFor, setDetailFor] = useState<BalanceCounterparty | null>(null)  // open balance detail
 
   const load = useCallback(async () => {
@@ -208,7 +211,7 @@ export default function BalancesPage() {
         }
 
         // Tagged (non-split) transactions only exist for saved friends (need contact_id)
-        interface RawTxn { type: string; amount: number; split_id: string | null; created_at?: string; date: string }
+        interface RawTxn { type: string; amount: number; split_id: string | null; created_at?: string; date: string; discount_type?: string | null; discount_value?: number | null }
         const rawTxns = new Map<string, RawTxn[]>()
         await Promise.all(
           [...map.values()].filter(cp => cp.id).map(async cp => {
@@ -232,7 +235,7 @@ export default function BalancesPage() {
           const items: TaggedItem[] = [
             ...(rawTxns.get(cp.key) ?? [])
               .filter(t => t.type === 'expense' || t.type === 'income')
-              .map(t => ({ kind: t.type as 'expense' | 'income', amount: t.amount, at: atOf(t) })),
+              .map(t => ({ kind: t.type as 'expense' | 'income', amount: taggedAmount(t), at: atOf(t) })),
             ...(rawPays.get(cp.key) ?? [])
               .map(p => ({ kind: (p.kind === 'charge' ? 'charge' : 'payment') as 'charge' | 'payment', amount: p.amount, at: atOf(p) })),
           ]
@@ -297,6 +300,13 @@ export default function BalancesPage() {
   }, [])
 
   useEffect(() => { load() }, [load])
+
+  // Just the count, for the Refunds tab badge (the panel itself loads when opened)
+  useEffect(() => {
+    fetch('/api/transactions?expected_refund=true').then(r => r.json())
+      .then(d => setRefundCount(Array.isArray(d) ? d.filter((t: { refund_received_at?: string | null }) => !t.refund_received_at).length : 0))
+      .catch(() => {})
+  }, [])
 
   // Closing a balance is an AGREEMENT that you're settled — not a payment. It never
   // creates income or expense: it settles the splits between you two and records the
@@ -406,7 +416,12 @@ export default function BalancesPage() {
         <TabsList>
           <TabsTrigger value="active">Active ({balances.length})</TabsTrigger>
           <TabsTrigger value="settled">Settled ({settled.length})</TabsTrigger>
+          <TabsTrigger value="refunds">Refunds{refundCount ? ` (${refundCount})` : ''}</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="refunds" className="mt-4">
+          <RefundsPanel onPendingCount={setRefundCount} />
+        </TabsContent>
 
         <TabsContent value="active" className="mt-4">
       {balances.length === 0 ? (
