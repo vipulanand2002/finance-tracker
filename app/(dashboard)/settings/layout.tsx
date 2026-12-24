@@ -11,7 +11,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   const current = SETTINGS_SECTIONS.find(s => pathname === s.href || pathname.startsWith(s.href + '/'))
 
   // The hub (/settings) renders its own header and option list.
-  if (!current) return <div className="max-w-2xl">{children}</div>
+  if (!current) return <div className="max-w-5xl">{children}</div>
 
   return (
     <div className="space-y-5">

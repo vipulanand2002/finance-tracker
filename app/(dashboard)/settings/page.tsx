@@ -82,14 +82,14 @@ export default function SettingsHubPage() {
       </div>
 
       {/* Options — each opens its own page */}
-      <div className="space-y-2.5">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {SETTINGS_SECTIONS.map(({ key, href, title, description, icon: Icon }) => {
           const h = hint(key)
           return (
             <Link
               key={key}
               href={href}
-              className="group flex items-center gap-4 rounded-2xl border bg-card p-4 transition-all hover:border-primary/40 hover:bg-muted/30 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group flex min-h-[88px] items-center gap-4 rounded-2xl border bg-card p-4 transition-all hover:border-primary/40 hover:bg-muted/30 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="w-10 h-10 shrink-0 rounded-xl bg-primary/10 text-primary flex items-center justify-center transition-colors group-hover:bg-primary group-hover:text-primary-foreground">
                 <Icon className="w-5 h-5" />
@@ -97,8 +97,12 @@ export default function SettingsHubPage() {
               <span className="flex-1 min-w-0">
                 <span className="block text-sm font-semibold">{title}</span>
                 <span className="block text-xs text-muted-foreground mt-0.5">{description}</span>
+                {h && (
+                  <span className="mt-1.5 inline-block rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                    {h}
+                  </span>
+                )}
               </span>
-              {h && <span className="hidden sm:block text-xs text-muted-foreground shrink-0">{h}</span>}
               <ChevronRight className="w-4 h-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
             </Link>
           )
