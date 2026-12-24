@@ -274,9 +274,10 @@ export default function DashboardPage() {
           </div>
 
           <RecentTransactions
+            key={selectedCategory ?? 'all'}
             transactions={selectedCategory
               ? monthTx.filter(t => t.category === selectedCategory)
-              : monthTx.slice(0, 8)}
+              : monthTx}
             categoryFilter={selectedCategory}
           />
         </>
