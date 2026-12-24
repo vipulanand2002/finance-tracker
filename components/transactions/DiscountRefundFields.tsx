@@ -1,5 +1,6 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { formatCurrency } from '@/lib/utils'
@@ -19,6 +20,8 @@ interface Props {
   showRefund?: boolean
   /** Smaller type and tighter spacing, for dense lists like the statement import */
   compact?: boolean
+  /** Another checkbox shown beside "Expecting a refund" (e.g. Recurring) */
+  extra?: ReactNode
   /** Unique prefix for input ids when several are on one page */
   idPrefix?: string
 }
@@ -32,7 +35,7 @@ interface Props {
 export default function DiscountRefundFields({
   amount, discountType, discountValue, onDiscountChange,
   showDiscount = true, expectedRefund, onRefundChange, showRefund = true,
-  compact = false, idPrefix = 'dr',
+  compact = false, extra, idPrefix = 'dr',
 }: Props) {
   const text = compact ? 'text-xs' : 'text-sm'
   const off = discountAmount(amount, discountType, discountValue)
@@ -78,21 +81,24 @@ export default function DiscountRefundFields({
         </div>
       )}
 
-      {showRefund && (
-        <div className="flex items-start gap-2">
-          <input
-            id={`${idPrefix}-refund`}
-            type="checkbox"
-            className="w-4 h-4 rounded mt-0.5 accent-primary cursor-pointer"
-            checked={expectedRefund}
-            onChange={e => onRefundChange(e.target.checked)}
-          />
-          <div>
-            <Label htmlFor={`${idPrefix}-refund`} className={`${text} cursor-pointer font-medium`}>Expecting a refund</Label>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Tracked under Balances → Refunds until the money comes back. It doesn&apos;t change your totals.
-            </p>
-          </div>
+      {(showRefund || extra) && (
+        <div className={`grid gap-x-4 gap-y-2 ${showRefund && extra ? 'sm:grid-cols-2' : ''}`}>
+          {showRefund && (
+            <div className="flex items-start gap-2">
+              <input
+                id={`${idPrefix}-refund`}
+                type="checkbox"
+                className="w-4 h-4 rounded mt-0.5 accent-primary cursor-pointer"
+                checked={expectedRefund}
+                onChange={e => onRefundChange(e.target.checked)}
+              />
+              <div>
+                <Label htmlFor={`${idPrefix}-refund`} className={`${text} cursor-pointer font-medium`}>Expecting a refund</Label>
+                <p className="text-xs text-muted-foreground mt-0.5">Tracked in Balances → Refunds. Totals unchanged.</p>
+              </div>
+            </div>
+          )}
+          {extra}
         </div>
       )}
     </div>

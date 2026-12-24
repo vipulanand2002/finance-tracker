@@ -578,18 +578,20 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
   return (
     <>
       <Dialog open={open} onOpenChange={(v, details) => { if (!v && details?.reason !== 'outside-press') handleCloseAttempt() }}>
-        <DialogContent className="sm:max-w-md max-h-[92vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-lg max-h-[92vh] flex flex-col gap-0 overflow-hidden p-0">
           {saving && (
-            <div className="flex items-center gap-2.5 rounded-lg bg-primary/8 border border-primary/20 px-3.5 py-2.5 text-sm text-primary mb-1">
+            <div className="mx-4 mt-4 flex items-center gap-2.5 rounded-lg bg-primary/8 border border-primary/20 px-3.5 py-2.5 text-sm text-primary">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               <span className="font-medium">Saving your changes…</span>
             </div>
           )}
-          <DialogHeader>
+          <DialogHeader className="px-4 pt-4 pb-2">
             <DialogTitle>{transaction ? 'Edit Transaction' : 'Add Transaction'}</DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleSubmit} className="space-y-4 py-2">
+          <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            {/* Scrollable fields — the Save bar below stays pinned */}
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-2">
             {onBehalfContactId && (
               <div className="rounded-lg bg-primary/8 border border-primary/20 px-3 py-2 text-xs text-primary">
                 Adding on behalf of <span className="font-semibold">{onBehalfName ?? 'your friend'}</span> — saved to their account; only you can edit it.
@@ -612,6 +614,7 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
               </div>
             )}
 
+            <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label htmlFor="amount">Amount *</Label>
               <Input
@@ -631,6 +634,17 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
                 }}
                 required
               />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="date">Date *</Label>
+              <Input
+                id="date"
+                type="date"
+                value={form.date}
+                onChange={e => set('date', e.target.value)}
+                required
+              />
+            </div>
             </div>
 
             {/* Category with Manage button */}
@@ -669,18 +683,8 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
                 placeholder="What was this for?"
                 value={form.description}
                 onChange={e => set('description', e.target.value)}
-                rows={2}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor="date">Date *</Label>
-              <Input
-                id="date"
-                type="date"
-                value={form.date}
-                onChange={e => set('date', e.target.value)}
-                required
+                rows={1}
+                className="min-h-9"
               />
             </div>
 
@@ -957,43 +961,44 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
               </div>
             )}
 
-            {/* Discount (lowers what friends / splits are charged) + expected refund */}
-            {!onBehalfContactId && form.type === 'expense' && !isCardPayment && (
-              <div className="rounded-lg border p-3">
-                <DiscountRefundFields
-                  idPrefix="tx"
-                  amount={origAmount}
-                  showDiscount={!walletMode}
-                  discountType={form.discount_type}
-                  discountValue={form.discount_value}
-                  onDiscountChange={(type, value) => {
-                    setForm(prev => ({ ...prev, discount_type: type, discount_value: type ? value : '' }))
-                    // Exact mode stores per-row amounts: re-balance them to the new chargeable total
-                    if (splitMode === 'exact') {
-                      setParticipants(prev => autoBalanceExact(prev, chargeableAmount(origAmount, type, type ? value : '')))
-                    }
-                  }}
-                  expectedRefund={form.expected_refund}
-                  onRefundChange={v => set('expected_refund', v)}
-                />
-              </div>
-            )}
-
-            {!onBehalfContactId && (
-              <div className="flex items-center gap-2">
-                <input
-                  id="recurring"
-                  type="checkbox"
-                  className="w-4 h-4 rounded"
-                  checked={form.is_recurring}
-                  onChange={e => set('is_recurring', e.target.checked)}
-                />
-                <Label htmlFor="recurring" className="cursor-pointer font-normal">
-                  Recurring transaction
-                </Label>
-                {form.is_recurring && <Badge variant="secondary" className="text-xs">Monthly</Badge>}
-              </div>
-            )}
+            {/* Discount (lowers what friends / splits are charged), expected refund and recurring */}
+            {!onBehalfContactId && (() => {
+              const recurringNode = (
+                <div className="flex items-center gap-2">
+                  <input
+                    id="recurring"
+                    type="checkbox"
+                    className="w-4 h-4 rounded accent-primary cursor-pointer"
+                    checked={form.is_recurring}
+                    onChange={e => set('is_recurring', e.target.checked)}
+                  />
+                  <Label htmlFor="recurring" className="cursor-pointer font-medium text-sm">Recurring</Label>
+                  {form.is_recurring && <Badge variant="secondary" className="text-xs">Monthly</Badge>}
+                </div>
+              )
+              if (form.type !== 'expense' || isCardPayment) return recurringNode
+              return (
+                <div className="rounded-lg border p-3">
+                  <DiscountRefundFields
+                    idPrefix="tx"
+                    amount={origAmount}
+                    showDiscount={!walletMode}
+                    discountType={form.discount_type}
+                    discountValue={form.discount_value}
+                    onDiscountChange={(type, value) => {
+                      setForm(prev => ({ ...prev, discount_type: type, discount_value: type ? value : '' }))
+                      // Exact mode stores per-row amounts: re-balance them to the new chargeable total
+                      if (splitMode === 'exact') {
+                        setParticipants(prev => autoBalanceExact(prev, chargeableAmount(origAmount, type, type ? value : '')))
+                      }
+                    }}
+                    expectedRefund={form.expected_refund}
+                    onRefundChange={v => set('expected_refund', v)}
+                    extra={recurringNode}
+                  />
+                </div>
+              )
+            })()}
 
             {form.type === 'expense' && (
               <div className="space-y-1">
@@ -1024,7 +1029,9 @@ export default function TransactionModal({ open, onClose, onSaved, transaction, 
               </div>
             )}
 
-            <DialogFooter className="flex-row gap-2 sm:justify-end">
+            </div>
+
+            <DialogFooter className="m-0 flex-row gap-2 rounded-none border-t bg-popover px-4 py-3 sm:justify-end">
               <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
                 Cancel
               </Button>
