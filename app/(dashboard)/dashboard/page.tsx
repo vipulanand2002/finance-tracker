@@ -14,7 +14,7 @@ import RecentTransactions from '@/components/dashboard/RecentTransactions'
 import BudgetProgress from '@/components/dashboard/BudgetProgress'
 import { useExcludedFromSpending } from '@/lib/use-account-flags'
 import { useCardToggle } from '@/lib/useCardToggle'
-import { useFriendsToggle, useSplitOthersTotals, withoutFriendShares } from '@/lib/useFriendsToggle'
+import { useFriendsMode, FRIENDS_MODES, useSplitOthersTotals, applyFriendsMode } from '@/lib/useFriendsToggle'
 import type { Transaction, Budget, BudgetWithSpent, CategoryTotal, MonthlyData } from '@/types'
 
 const MONTH_NAMES = [
@@ -27,9 +27,9 @@ export default function DashboardPage() {
   const [month, setMonth] = useState(now.getMonth() + 1)
   const [year, setYear] = useState(now.getFullYear())
   const [includeCards, setIncludeCards] = useCardToggle()
-  // Off: splits count only your own share; other transactions tagged to friends are left out
-  const [includeFriends, setIncludeFriends] = useFriendsToggle()
-  const splitOthers = useSplitOthersTotals(!includeFriends)
+  // On: everything · Off: only your own share (splits) · Only: just what is shared with friends
+  const [friendsMode, setFriendsMode] = useFriendsMode()
+  const splitOthers = useSplitOthersTotals(friendsMode !== 'on')
 
   // Wallets/accounts switched off for monthly spending don't count here
   const excludedAccounts = useExcludedFromSpending()
@@ -108,8 +108,8 @@ export default function DashboardPage() {
   )
 
   const countableTx = useMemo(
-    () => (includeFriends ? allTx : withoutFriendShares(allTx, splitOthers)).filter(isCountable),
-    [allTx, includeFriends, splitOthers, isCountable],
+    () => applyFriendsMode(allTx, friendsMode, splitOthers).filter(isCountable),
+    [allTx, friendsMode, splitOthers, isCountable],
   )
 
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}`
@@ -243,16 +243,15 @@ export default function DashboardPage() {
             Cards {includeCards ? 'On' : 'Off'}
           </Button>
 
-          <Button
-            variant={includeFriends ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setIncludeFriends(!includeFriends)}
-            className="gap-1.5 shrink-0"
-            title={includeFriends ? 'Including everything shared with friends' : 'Only your own share of splits; friend-tagged transactions hidden'}
-          >
-            <Users className="w-4 h-4" />
-            Friends {includeFriends ? 'On' : 'Off'}
-          </Button>
+          <Select value={friendsMode} onValueChange={v => v && setFriendsMode(v as typeof friendsMode)}>
+            <SelectTrigger className="w-36 gap-1.5" title="Splits and transactions tagged to friends">
+              <Users className="w-4 h-4 shrink-0" />
+              <span className="flex-1 truncate text-left">{FRIENDS_MODES.find(m => m.value === friendsMode)?.label}</span>
+            </SelectTrigger>
+            <SelectContent>
+              {FRIENDS_MODES.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 

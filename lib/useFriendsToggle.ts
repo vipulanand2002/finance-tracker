@@ -4,22 +4,31 @@ import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { Transaction } from '@/types'
 
-const STORAGE_KEY = 'ft_include_friends'
+export type FriendsMode = 'on' | 'off' | 'only'
+export const FRIENDS_MODES: { value: FriendsMode; label: string }[] = [
+  { value: 'on', label: 'Friends On' },
+  { value: 'off', label: 'Friends Off' },
+  { value: 'only', label: 'Only Friends' },
+]
 
-/** Whether the dashboard counts transactions shared with friends (splits and tagged ones). */
-export function useFriendsToggle(): [boolean, (v: boolean) => void] {
-  const [include, setIncludeState] = useState(() => {
-    if (typeof window === 'undefined') return true
+const STORAGE_KEY = 'ft_friends_mode'
+const LEGACY_KEY = 'ft_include_friends' // the earlier on/off toggle
+
+/** How the dashboard and cards treat money shared with friends: everything, only yours, or only theirs. */
+export function useFriendsMode(): [FriendsMode, (v: FriendsMode) => void] {
+  const [mode, setModeState] = useState<FriendsMode>(() => {
+    if (typeof window === 'undefined') return 'on'
     const saved = localStorage.getItem(STORAGE_KEY)
-    return saved !== null ? saved === 'true' : true
+    if (saved === 'on' || saved === 'off' || saved === 'only') return saved
+    return localStorage.getItem(LEGACY_KEY) === 'false' ? 'off' : 'on'
   })
 
-  function setInclude(v: boolean) {
-    setIncludeState(v)
-    localStorage.setItem(STORAGE_KEY, String(v))
+  function setMode(v: FriendsMode) {
+    setModeState(v)
+    localStorage.setItem(STORAGE_KEY, v)
   }
 
-  return [include, setInclude]
+  return [mode, setMode]
 }
 
 /** A split expense, or any transaction (expense or income) tagged to a friend. */
@@ -64,21 +73,25 @@ export function useSplitOthersTotals(enabled: boolean): Map<string, number> | nu
 }
 
 /**
- * The view with Friends off: a split expense counts only your own share (amount minus what
- * the others owe), and anything else tagged to a friend is left out. A split that isn't
- * known yet is kept at its full amount rather than disappearing.
+ * Splits the transactions by who they belong to.
+ * - off: a split expense counts only your own share (amount minus what the others owe); anything
+ *   else tagged to a friend is left out.
+ * - only: the other side of that — the friends' part of each split, plus everything tagged to a friend.
+ * A split that isn't known yet is kept at its full amount (off) / left out (only) rather than guessed.
  */
-export function withoutFriendShares(txs: Transaction[], othersTotals: Map<string, number> | null): Transaction[] {
+export function applyFriendsMode(txs: Transaction[], mode: FriendsMode, othersTotals: Map<string, number> | null): Transaction[] {
+  if (mode === 'on') return txs
+  const round2 = (n: number) => Math.round(n * 100) / 100
   const out: Transaction[] = []
   for (const t of txs) {
     if (t.split_id && t.type === 'expense') {
       const others = othersTotals?.get(t.split_id)
-      if (others === undefined) { out.push(t); continue }
-      const own = Math.round((Number(t.amount) - others) * 100) / 100
-      if (own > 0.009) out.push({ ...t, amount: own })
+      if (others === undefined) { if (mode === 'off') out.push(t); continue }
+      const amount = mode === 'off' ? round2(Number(t.amount) - others) : round2(Math.min(others, Number(t.amount)))
+      if (amount > 0.009) out.push({ ...t, amount })
       continue
     }
-    if (!isFriendLinked(t)) out.push(t)
+    if (isFriendLinked(t) === (mode === 'only')) out.push(t)
   }
   return out
 }
