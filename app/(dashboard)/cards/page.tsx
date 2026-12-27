@@ -27,7 +27,7 @@ import CardPDFImport from '@/components/cards/CardPDFImport'
 import TransactionModal from '@/components/transactions/TransactionModal'
 import { CATEGORY_COLORS } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
-import { useFriendsToggle, isFriendLinked } from '@/lib/useFriendsToggle'
+import { useFriendsToggle, useSplitOthersTotals, withoutFriendShares } from '@/lib/useFriendsToggle'
 import type { Transaction, CardStatement } from '@/types'
 
 interface CardBudget {
@@ -301,8 +301,9 @@ export default function CardsPage() {
   const [cardsView, setCardsView] = useState<CardsView>('carousel')
   // Opens on the latest month; "All Time" stays one tap away in the selector
   const [selectedMonth, setSelectedMonth] = useState<string>(MONTH_OPTIONS[1].value)
-  // Off: splits and friend-tagged transactions are left out of the analytics
+  // Off: splits count only your own share; other friend-tagged transactions are left out
   const [includeFriends, setIncludeFriends] = useFriendsToggle()
+  const splitOthers = useSplitOthersTotals(!includeFriends)
   // Cycle view opens on the latest statement cycle, once, until the user picks one themselves
   const cycleAutoPicked = useRef(false)
   const [periodMode, setPeriodMode] = useState<'monthly' | 'cycle'>('monthly')
@@ -405,7 +406,7 @@ export default function CardsPage() {
   }, [periodMode, statements])
 
   const filteredTxs = useMemo(() => {
-    const visible = includeFriends ? cardTxs : cardTxs.filter(t => !isFriendLinked(t))
+    const visible = includeFriends ? cardTxs : withoutFriendShares(cardTxs, splitOthers)
     if (periodMode === 'cycle') {
       if (selectedCycle === 'all') return visible
       const stmt = statements.find(s => s.id === selectedCycle)
@@ -414,7 +415,7 @@ export default function CardsPage() {
     }
     if (selectedMonth === 'all') return visible
     return visible.filter(t => t.date.startsWith(selectedMonth))
-  }, [cardTxs, includeFriends, periodMode, selectedMonth, selectedCycle, statements])
+  }, [cardTxs, includeFriends, splitOthers, periodMode, selectedMonth, selectedCycle, statements])
 
   async function saveBudget(category: string, amount: number) {
     if (selectedCardId === 'all' || selectedMonth === 'all') return
@@ -639,7 +640,7 @@ export default function CardsPage() {
                     size="sm"
                     onClick={() => setIncludeFriends(!includeFriends)}
                     className="h-8 gap-1.5 text-xs shrink-0"
-                    title={includeFriends ? 'Including splits and transactions tagged to friends' : 'Splits and friend-tagged transactions hidden'}
+                    title={includeFriends ? 'Including everything shared with friends' : 'Only your own share of splits; friend-tagged transactions hidden'}
                   >
                     <Users className="w-3.5 h-3.5" />
                     Friends {includeFriends ? 'On' : 'Off'}

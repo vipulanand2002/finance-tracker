@@ -14,7 +14,7 @@ import RecentTransactions from '@/components/dashboard/RecentTransactions'
 import BudgetProgress from '@/components/dashboard/BudgetProgress'
 import { useExcludedFromSpending } from '@/lib/use-account-flags'
 import { useCardToggle } from '@/lib/useCardToggle'
-import { useFriendsToggle, isFriendLinked } from '@/lib/useFriendsToggle'
+import { useFriendsToggle, useSplitOthersTotals, withoutFriendShares } from '@/lib/useFriendsToggle'
 import type { Transaction, Budget, BudgetWithSpent, CategoryTotal, MonthlyData } from '@/types'
 
 const MONTH_NAMES = [
@@ -27,8 +27,9 @@ export default function DashboardPage() {
   const [month, setMonth] = useState(now.getMonth() + 1)
   const [year, setYear] = useState(now.getFullYear())
   const [includeCards, setIncludeCards] = useCardToggle()
-  // Off: splits and transactions tagged to friends (expense or income) are left out of every figure
+  // Off: splits count only your own share; other transactions tagged to friends are left out
   const [includeFriends, setIncludeFriends] = useFriendsToggle()
+  const splitOthers = useSplitOthersTotals(!includeFriends)
 
   // Wallets/accounts switched off for monthly spending don't count here
   const excludedAccounts = useExcludedFromSpending()
@@ -89,10 +90,9 @@ export default function DashboardPage() {
   const isCountable = useCallback(
     (t: Transaction) => {
       if (t.account_id && excludedAccounts.has(t.account_id)) return false
-      if (!includeFriends && isFriendLinked(t)) return false
       return includeCards ? true : (!t.card_id && t.category !== 'Card Payment')
     },
-    [includeCards, includeFriends, excludedAccounts],
+    [includeCards, excludedAccounts],
   )
 
   const isExpense = useCallback(
@@ -107,7 +107,10 @@ export default function DashboardPage() {
     [includeCards],
   )
 
-  const countableTx = useMemo(() => allTx.filter(isCountable), [allTx, isCountable])
+  const countableTx = useMemo(
+    () => (includeFriends ? allTx : withoutFriendShares(allTx, splitOthers)).filter(isCountable),
+    [allTx, includeFriends, splitOthers, isCountable],
+  )
 
   const monthPrefix = `${year}-${String(month).padStart(2, '0')}`
   const monthTx = useMemo(
@@ -245,7 +248,7 @@ export default function DashboardPage() {
             size="sm"
             onClick={() => setIncludeFriends(!includeFriends)}
             className="gap-1.5 shrink-0"
-            title={includeFriends ? 'Including splits and transactions tagged to friends' : 'Splits and friend-tagged transactions hidden'}
+            title={includeFriends ? 'Including everything shared with friends' : 'Only your own share of splits; friend-tagged transactions hidden'}
           >
             <Users className="w-4 h-4" />
             Friends {includeFriends ? 'On' : 'Off'}
