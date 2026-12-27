@@ -54,8 +54,10 @@ export function buildConsolidatedReminderEmail(opts: {
   pendingPayPeople?: { name: string; amount: number }[]
   /** The itemised expenses are in an attached PDF, so leave the long lists out of the email */
   compact?: boolean
+  /** Transactions tagged to the recipient (Balances reminders). `owe` adds to their balance, `credit` reduces it. */
+  taggedItems?: { date: string; title: string; category: string; direction: 'owe' | 'credit'; total_amount: number; amount: number; note?: string }[]
 }): { subject: string; html: string } {
-  const { recipientName, creatorName, splits, appUrl, oweByPerson = [], amountDue, owedToYouSplits = [], pendingReceive = 0, pendingPeople = [], pendingPayPeople = [], compact = false } = opts
+  const { recipientName, creatorName, splits, appUrl, oweByPerson = [], amountDue, owedToYouSplits = [], pendingReceive = 0, pendingPeople = [], pendingPayPeople = [], compact = false, taggedItems = [] } = opts
 
   const displayCreator = capitalize(creatorName)
   const displayRecipient = capitalize(recipientName.split(' ')[0])
@@ -64,6 +66,8 @@ export function buildConsolidatedReminderEmail(opts: {
   // provided; the split cards still itemise the gross shares.
   const totalOwed = amountDue != null ? amountDue : grossOwed
   const splitCount = splits.length
+  // Everything the reminder covers: splits plus any tagged transactions
+  const itemCount = splitCount + taggedItems.length
   // Does this recipient owe anything, or are they purely collecting?
   const owesSomething = totalOwed > 0.009
   const collectsSomething = pendingReceive > 0.009
@@ -73,7 +77,7 @@ export function buildConsolidatedReminderEmail(opts: {
   const reminderLabel = maxReminder > 1 ? `[${ordinal(maxReminder)} Reminder] ` : ''
 
   const subject = owesSomething
-    ? `${reminderLabel}Payment Reminder: ${fmt(totalOwed)} due${splitCount > 1 ? ` across ${splitCount} expenses` : ''}`
+    ? `${reminderLabel}Payment Reminder: ${fmt(totalOwed)} due${itemCount > 1 ? ` across ${itemCount} expenses` : ''}`
     : `Balance Summary: ${fmt(pendingReceive)} pending to collect`
 
   // Balance summary — per counterparty, the two directions (what you owe them +,
@@ -281,6 +285,39 @@ export function buildConsolidatedReminderEmail(opts: {
                   ${sectionHeading('Splits where others owe you')}
                   ${owedToYouSplits.map((sp, idx) => renderCard(sp, idx, owedToYouSplits.length, 'Owed to You', false)).join('')}`
 
+  // Tagged transactions: a compact list (one line each) with a subtotal per direction.
+  const taggedBlock = (() => {
+    if (taggedItems.length === 0) return ''
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const section = (list: typeof taggedItems, heading: string, color: string) => {
+      if (list.length === 0) return ''
+      const sorted = [...list].sort((a, b) => b.date.localeCompare(a.date))
+      const total = sorted.reduce((s, t) => s + t.amount, 0)
+      return `
+                  ${sectionHeading(heading)}
+                  <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f8fafc;border:1px solid #e9edf2;border-radius:6px;margin-bottom:12px;">
+                    ${sorted.map((t, i) => `
+                    <tr>
+                      <td style="padding:10px 14px;${i < sorted.length ? 'border-bottom:1px solid #e9edf2;' : ''}vertical-align:top;">
+                        <div style="font-size:13px;font-weight:600;color:#1e293b;">${esc(t.title)}</div>
+                        <div style="font-size:11px;color:#64748b;margin-top:2px;">${esc(t.category)}&nbsp;·&nbsp;${new Date(t.date + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}${t.note ? `&nbsp;·&nbsp;${esc(t.note)}` : ''}</div>
+                      </td>
+                      <td style="padding:10px 14px;${i < sorted.length ? 'border-bottom:1px solid #e9edf2;' : ''}text-align:right;vertical-align:top;white-space:nowrap;">
+                        <div style="font-size:13px;font-weight:700;color:${color};">${fmt(t.amount)}</div>
+                        ${Math.abs(t.total_amount - t.amount) > 0.009 ? `<div style="font-size:10px;color:#94a3b8;margin-top:2px;">of ${fmt(t.total_amount)}</div>` : ''}
+                      </td>
+                    </tr>`).join('')}
+                    <tr>
+                      <td style="padding:10px 14px;font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.06em;">${sorted.length} transaction${sorted.length !== 1 ? 's' : ''}</td>
+                      <td style="padding:10px 14px;text-align:right;white-space:nowrap;font-size:15px;font-weight:800;color:${color};">${fmt(total)}</td>
+                    </tr>
+                  </table>`
+    }
+    return `<div style="height:1px;background:#f1f5f9;margin:4px 0 20px;"></div>` +
+      section(taggedItems.filter(t => t.direction === 'owe'), 'Tagged transactions you owe', '#9a3412') +
+      section(taggedItems.filter(t => t.direction === 'credit'), 'Tagged transactions already paid by you', '#15803d')
+  })()
+
   const html = `
 <!DOCTYPE html>
 <html lang="en">
@@ -316,7 +353,7 @@ export function buildConsolidatedReminderEmail(opts: {
 
                   <!-- Headline: amount due if they owe, else amount to collect -->
                   <p style="margin:0 0 4px;font-size:12px;font-weight:600;color:#94a3b8;text-transform:uppercase;letter-spacing:0.08em;">
-                    ${owesSomething ? (splitCount > 1 ? `Total Due — ${splitCount} Expenses` : 'Amount Due') : 'Pending to Receive'}
+                    ${owesSomething ? (itemCount > 1 ? `Total Due — ${itemCount} Expenses` : 'Amount Due') : 'Pending to Receive'}
                   </p>
                   <p style="margin:0 0 6px;font-size:42px;font-weight:800;color:${owesSomething ? '#1a2744' : '#047857'};letter-spacing:-1px;line-height:1;">${fmt(owesSomething ? totalOwed : pendingReceive)}</p>
                   <p style="margin:0 0 28px;font-size:12px;color:#94a3b8;">${owesSomething ? 'Requested by' : 'Shared by'} <strong style="color:#475569;font-weight:600;">${displayCreator}</strong></p>
@@ -328,7 +365,7 @@ export function buildConsolidatedReminderEmail(opts: {
                   <p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#1e293b;">Dear ${displayRecipient},</p>
                   <p style="margin:0 0 24px;font-size:13px;color:#64748b;line-height:1.7;">
                     ${owesSomething
-                      ? `You have ${splitCount === 1 ? 'a pending payment' : `<strong style="color:#1e293b;">${splitCount} pending payments</strong>`} for shared expenses. Your net balance is summarised below, with each expense itemised after.`
+                      ? `You have ${itemCount === 1 ? 'a pending payment' : `<strong style="color:#1e293b;">${itemCount} pending payments</strong>`} for shared expenses. Your net balance is summarised below, with each expense itemised after.`
                       : `Here's your balance summary for shared expenses — <strong style="color:#1e293b;">${fmt(pendingReceive)}</strong> is pending to be collected from others. The details are below.`}
                   </p>
 
@@ -360,6 +397,8 @@ export function buildConsolidatedReminderEmail(opts: {
                   ` : ''}
 
                   ${compact ? '' : owedCards}
+
+                  ${compact ? '' : taggedBlock}
 
                 </td>
               </tr>

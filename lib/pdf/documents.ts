@@ -81,6 +81,20 @@ export interface BalancePdfInput {
   owedToYou: BalanceSplitRow[]
   amountDue: number
   pendingReceive: number
+  /** Transactions tagged to the recipient (Balances reminders only). `owe` adds to what they owe the sender, `credit` reduces it. */
+  tagged?: BalanceTaggedRow[]
+}
+
+export interface BalanceTaggedRow {
+  date: string
+  title: string
+  category: string
+  direction: 'owe' | 'credit'
+  /** Full amount of the transaction (before any discount) */
+  total_amount: number
+  /** What counts towards the balance (after any discount) */
+  amount: number
+  note?: string
 }
 
 export async function buildBalancePdf(b: BalancePdfInput): Promise<Uint8Array> {
@@ -143,6 +157,47 @@ export async function buildBalancePdf(b: BalancePdfInput): Promise<Uint8Array> {
       ],
       rows(b.owedToYou, false),
     )
+  }
+
+  // Tagged transactions: one table per direction, newest first, each closed by a
+  // subtotal row so a long list can still be checked against the headline figures.
+  const tagged = b.tagged ?? []
+  if (tagged.length > 0) {
+    const byDate = (a: BalanceTaggedRow, z: BalanceTaggedRow) => z.date.localeCompare(a.date)
+    const owe = tagged.filter(t => t.direction === 'owe').sort(byDate)
+    const credit = tagged.filter(t => t.direction === 'credit').sort(byDate)
+    const sum = (l: BalanceTaggedRow[]) => l.reduce((s, t) => s + t.amount, 0)
+    const taggedRows = (list: BalanceTaggedRow[], label: string): Cell[][] => [
+      ...list.map((t): Cell[] => [
+        day(t.date),
+        t.note ? `${t.title} (${t.note})` : t.title,
+        t.category,
+        money(t.total_amount),
+        { text: money(t.amount), bold: true },
+      ]),
+      [
+        { text: '', bold: true },
+        { text: `${label} (${list.length})`, bold: true },
+        '',
+        '',
+        { text: money(sum(list)), bold: true },
+      ],
+    ]
+    const cols = (last: string) => [
+      { label: 'Date', width: 2 },
+      { label: 'Transaction', width: 4.4 },
+      { label: 'Category', width: 2.4 },
+      { label: 'Amount', width: 2.2, align: 'right' as const },
+      { label: last, width: 2.2, align: 'right' as const },
+    ]
+    if (owe.length > 0) {
+      kit.heading('Tagged transactions you owe')
+      kit.table(cols('Your share'), taggedRows(owe, 'Total'))
+    }
+    if (credit.length > 0) {
+      kit.heading('Tagged transactions already paid by you')
+      kit.table(cols('Credited'), taggedRows(credit, 'Total credited'))
+    }
   }
   return kit.finish()
 }

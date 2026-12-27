@@ -4,7 +4,8 @@ import { NextResponse } from 'next/server'
 import nodemailer from 'nodemailer'
 import { buildConsolidatedReminderEmail } from '@/lib/email-templates/consolidated-reminder'
 import { wantsPdf } from '@/lib/mailer'
-import { buildBalancePdf, pdfFileName } from '@/lib/pdf/documents'
+import { buildBalancePdf, pdfFileName, type BalanceTaggedRow } from '@/lib/pdf/documents'
+import { taggedAmount } from '@/lib/discount'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://finance-tracker.vercel.app'
 
@@ -72,9 +73,73 @@ async function fetchSplitsWithPayer(
   return []
 }
 
+
+// Transactions tagged to a contact (and payments they recorded against you) that count
+// towards the balance — the same items the Balances tab adds on top of the splits.
+// Only items recorded after the last settlement (`since`) are still outstanding.
+type SupabaseServer = Awaited<ReturnType<typeof createClient>>
+async function loadTaggedItems(
+  supabase: SupabaseServer,
+  userId: string,
+  userEmail: string,
+  contactId: string,
+  contactEmail: string,
+  since: string | null,
+): Promise<BalanceTaggedRow[]> {
+  const after = since ? Date.parse(since) : -Infinity
+  const atOf = (x: { created_at?: string | null; date: string }) => Date.parse(x.created_at ?? `${x.date}T00:00:00Z`)
+  const rows: BalanceTaggedRow[] = []
+
+  type Tx = { type: string; amount: number; date: string; created_at?: string | null; description: string | null; category: string; split_id: string | null; discount_type?: string | null; discount_value?: number | null }
+  const base = 'type, amount, date, created_at, description, category, split_id'
+  const filterTx = (cols: string) => supabase.from('transactions').select(cols)
+    .eq('user_id', userId)
+    .or(`contact_id.eq.${contactId},contact_ids.cs.{${contactId}}`)
+  let txRes = await filterTx(`${base}, discount_type, discount_value`)
+  if (txRes.error) txRes = await filterTx(base) // discount columns not migrated yet
+  for (const t of ((txRes.data ?? []) as unknown as Tx[])) {
+    if (t.split_id || (t.type !== 'expense' && t.type !== 'income') || !(atOf(t) > after)) continue
+    const amount = taggedAmount({ amount: Number(t.amount), type: t.type, discount_type: t.discount_type, discount_value: t.discount_value })
+    const discounted = t.type === 'expense' && Math.abs(amount - Number(t.amount)) > 0.009
+    rows.push({
+      date: t.date,
+      title: t.description?.trim() || t.category,
+      category: t.category,
+      direction: t.type === 'expense' ? 'owe' : 'credit',
+      total_amount: Number(t.amount),
+      amount,
+      note: discounted ? 'after discount' : t.type === 'income' ? 'paid to you' : undefined,
+    })
+  }
+
+  // Records the contact made about you: 'payment' = you paid them, 'charge' = they paid for you
+  const payRes = await supabase.from('tagged_payments').select('*')
+    .or(`to_user_id.eq.${userId}${userEmail ? `,to_email.eq.${userEmail}` : ''}`)
+    .neq('from_user_id', userId)
+    .ilike('from_email', contactEmail)
+  if (!payRes.error) {
+    type Pay = { kind?: string | null; amount: number; description: string | null; date: string; created_at?: string | null }
+    for (const p of ((payRes.data ?? []) as Pay[])) {
+      if (!(atOf(p) > after)) continue
+      const charge = p.kind === 'charge'
+      rows.push({
+        date: p.date,
+        title: p.description?.trim() || (charge ? 'Paid on your behalf' : 'Payment to them'),
+        category: charge ? 'They paid for you' : 'You paid them',
+        direction: charge ? 'credit' : 'owe',
+        total_amount: Number(p.amount),
+        amount: Number(p.amount),
+      })
+    }
+  }
+  return rows
+}
+
 // POST /api/mail/reminder
-// Body: { type: 'contact', contact_id: string }
+// Body: { type: 'contact', contact_id: string, scope?: 'all' | 'splits', since?: string }
 //     | { type: 'trip', trip_id: string }
+// scope 'all' (Balances tab) also covers transactions tagged to the contact; the default
+// 'splits' (Splits / Trips) covers split expenses only. `since` is the last settlement.
 // Sends ONE consolidated email per recipient listing ALL their pending splits.
 export async function POST(request: Request) {
   if (!process.env.BREVO_SMTP_USER || !process.env.BREVO_SMTP_KEY) {
@@ -89,11 +154,14 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await request.json()
-  const { type, contact_id, trip_id } = body as {
+  const { type, contact_id, trip_id, scope = 'splits', since = null } = body as {
     type: 'contact' | 'trip'
     contact_id?: string
     trip_id?: string
+    scope?: 'all' | 'splits'
+    since?: string | null
   }
+  const includeTagged = type === 'contact' && scope === 'all'
 
   // Get creator display name
   const { data: profile } = await supabase
@@ -105,6 +173,7 @@ export async function POST(request: Request) {
 
   let splits: Split[] = []
   let targetEmail: string | null = null
+  let taggedItems: BalanceTaggedRow[] = []
 
   if (type === 'contact') {
     if (!contact_id) return NextResponse.json({ error: 'contact_id required' }, { status: 400 })
@@ -129,11 +198,16 @@ export async function POST(request: Request) {
       .eq('is_paid', false)
 
     const splitIds = (participantRows ?? []).map((r: { split_id: string }) => r.split_id)
-    if (splitIds.length === 0) {
+    if (includeTagged) {
+      taggedItems = await loadTaggedItems(supabase, user.id, (user.email ?? '').toLowerCase(), contact_id, contact.email.toLowerCase(), since)
+    }
+    if (splitIds.length === 0 && taggedItems.length === 0) {
       return NextResponse.json({ error: 'no_pending_splits' }, { status: 400 })
     }
 
-    splits = await fetchSplitsWithPayer(supabase, q => q.in('id', splitIds).eq('created_by', user.id))
+    splits = splitIds.length > 0
+      ? await fetchSplitsWithPayer(supabase, q => q.in('id', splitIds).eq('created_by', user.id))
+      : []
 
   } else if (type === 'trip') {
     if (!trip_id) return NextResponse.json({ error: 'trip_id required' }, { status: 400 })
@@ -385,6 +459,12 @@ export async function POST(request: Request) {
         if (rp && (!pairOnly || cToken === senderToken)) oweTo.set(cToken, (oweTo.get(cToken) ?? 0) + rp.amount_owed)
       }
     }
+    // Tagged transactions only ever sit between the recipient and the sender
+    if (includeTagged && taggedItems.length > 0) {
+      const sum = (d: 'owe' | 'credit') => taggedItems.filter(t => t.direction === d).reduce((a, t) => a + t.amount, 0)
+      if (sum('owe') > 0) oweTo.set(senderToken, (oweTo.get(senderToken) ?? 0) + sum('owe'))
+      if (sum('credit') > 0) oweFrom.set(senderToken, (oweFrom.get(senderToken) ?? 0) + sum('credit'))
+    }
     const oweByPerson = Array.from(new Set([...oweTo.keys(), ...oweFrom.keys()]))
       .map(token => {
         const youOwe = round2(oweTo.get(token) ?? 0)
@@ -460,6 +540,7 @@ export async function POST(request: Request) {
             title: sp.title, date: sp.date, category: sp.category,
             total_amount: Number(sp.total_amount), amount: sp.amountOwed,
           })),
+          tagged: includeTagged ? taggedItems : undefined,
         })
         pdfAtt = { filename: pdfFileName(`Balance statement ${name}`), content: Buffer.from(bytes), contentType: 'application/pdf' }
       } catch (err) {
@@ -490,6 +571,7 @@ export async function POST(request: Request) {
       owedToYouSplits,
       appUrl: APP_URL,
       compact: !!pdfAtt,
+      taggedItems: includeTagged ? taggedItems : undefined,
     })
 
     try {

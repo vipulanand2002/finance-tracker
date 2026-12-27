@@ -367,11 +367,11 @@ export default function BalancesPage() {
       const res = await fetch('/api/mail/reminder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'contact', contact_id: friend.id }),
+        body: JSON.stringify({ type: 'contact', contact_id: friend.id, scope: 'all', since: friend.since }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        if (data.error === 'no_pending_splits') toast.info(`No pending splits to remind ${friend.name} about`)
+        if (data.error === 'no_pending_splits') toast.info(`Nothing pending to remind ${friend.name} about`)
         else toast.error(data.error ?? 'Failed to send reminder')
         return
       }
