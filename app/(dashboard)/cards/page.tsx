@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Badge } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Plus, CreditCard, FileUp, BarChart3, Smartphone } from 'lucide-react'
+import { Plus, CreditCard, FileUp, BarChart3, Smartphone, Users } from 'lucide-react'
 import { type CardData } from '@/components/cards/CardDisplay'
 import CardsShowcase, { ViewSwitcher, CARD_VIEWS, type CardsView } from '@/components/cards/CardsShowcase'
 import CardModal from '@/components/cards/CardModal'
@@ -27,6 +27,7 @@ import CardPDFImport from '@/components/cards/CardPDFImport'
 import TransactionModal from '@/components/transactions/TransactionModal'
 import { CATEGORY_COLORS } from '@/lib/constants'
 import { formatCurrency } from '@/lib/utils'
+import { useFriendsToggle, isFriendLinked } from '@/lib/useFriendsToggle'
 import type { Transaction, CardStatement } from '@/types'
 
 interface CardBudget {
@@ -298,7 +299,12 @@ export default function CardsPage() {
   const [selectedCardId, setSelectedCardId] = useState<string>('all')
   // How the cards are laid out (scroll / grid / stack / list), remembered on this device
   const [cardsView, setCardsView] = useState<CardsView>('carousel')
-  const [selectedMonth, setSelectedMonth] = useState<string>('all')
+  // Opens on the latest month; "All Time" stays one tap away in the selector
+  const [selectedMonth, setSelectedMonth] = useState<string>(MONTH_OPTIONS[1].value)
+  // Off: splits and friend-tagged transactions are left out of the analytics
+  const [includeFriends, setIncludeFriends] = useFriendsToggle()
+  // Cycle view opens on the latest statement cycle, once, until the user picks one themselves
+  const cycleAutoPicked = useRef(false)
   const [periodMode, setPeriodMode] = useState<'monthly' | 'cycle'>('monthly')
   const [selectedCycle, setSelectedCycle] = useState<string>('all')
   const [statements, setStatements] = useState<CardStatement[]>([])
@@ -383,16 +389,32 @@ export default function CardsPage() {
     if (periodMode === 'cycle') fetchStatements(selectedCardId)
   }, [fetchStatements, periodMode, selectedCardId])
 
+  function changeCard(id: string) {
+    setSelectedCardId(id)
+    setSelectedCycle('all')
+    setStatements([])
+    cycleAutoPicked.current = false
+    if (id === 'all' && periodMode === 'cycle') setPeriodMode('monthly')
+  }
+
+  useEffect(() => {
+    if (periodMode !== 'cycle' || cycleAutoPicked.current || statements.length === 0) return
+    const latest = [...statements].sort((a, b) => b.cycle_end.localeCompare(a.cycle_end))[0]
+    cycleAutoPicked.current = true
+    setSelectedCycle(latest.id)
+  }, [periodMode, statements])
+
   const filteredTxs = useMemo(() => {
+    const visible = includeFriends ? cardTxs : cardTxs.filter(t => !isFriendLinked(t))
     if (periodMode === 'cycle') {
-      if (selectedCycle === 'all') return cardTxs
+      if (selectedCycle === 'all') return visible
       const stmt = statements.find(s => s.id === selectedCycle)
-      if (!stmt) return cardTxs
-      return cardTxs.filter(t => t.date >= stmt.cycle_start && t.date <= stmt.cycle_end)
+      if (!stmt) return visible
+      return visible.filter(t => t.date >= stmt.cycle_start && t.date <= stmt.cycle_end)
     }
-    if (selectedMonth === 'all') return cardTxs
-    return cardTxs.filter(t => t.date.startsWith(selectedMonth))
-  }, [cardTxs, periodMode, selectedMonth, selectedCycle, statements])
+    if (selectedMonth === 'all') return visible
+    return visible.filter(t => t.date.startsWith(selectedMonth))
+  }, [cardTxs, includeFriends, periodMode, selectedMonth, selectedCycle, statements])
 
   async function saveBudget(category: string, amount: number) {
     if (selectedCardId === 'all' || selectedMonth === 'all') return
@@ -488,11 +510,7 @@ export default function CardsPage() {
             cards={cards}
             view={cards.length > 1 ? cardsView : 'grid'}
             selectedId={selectedCardId}
-            onSelect={id => {
-              setSelectedCardId(id)
-              setSelectedCycle('all')
-              if (id === 'all' && periodMode === 'cycle') setPeriodMode('monthly')
-            }}
+            onSelect={changeCard}
             status={id => ({ due: cardOutstanding(allCardTxs, id), hasTxs: allCardTxs.some(t => t.card_id === id) })}
             onImport={setPdfCard}
             onEdit={card => { setEditCard(card); setModalOpen(true) }}
@@ -543,12 +561,7 @@ export default function CardsPage() {
                 </div>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:flex-wrap">
                   {/* Card selector */}
-                  <Select value={selectedCardId} onValueChange={v => {
-                    if (!v) return
-                    setSelectedCardId(v)
-                    setSelectedCycle('all')
-                    if (v === 'all' && periodMode === 'cycle') setPeriodMode('monthly')
-                  }}>
+                  <Select value={selectedCardId} onValueChange={v => { if (v) changeCard(v) }}>
                     <SelectTrigger className="h-8 text-xs w-full sm:w-40">
                       <span className="flex-1 truncate text-left">
                         {selectedCardId === 'all'
@@ -569,14 +582,14 @@ export default function CardsPage() {
                     <div className="flex rounded-md border overflow-hidden text-xs shrink-0">
                       <button
                         className={`px-3 py-1.5 transition-colors ${periodMode === 'monthly' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted text-muted-foreground'}`}
-                        onClick={() => { setPeriodMode('monthly'); setSelectedCycle('all') }}
+                        onClick={() => { setPeriodMode('monthly'); setSelectedCycle('all'); if (selectedMonth === 'all') setSelectedMonth(MONTH_OPTIONS[1].value) }}
                       >
                         Monthly
                       </button>
                       <button
                         disabled={selectedCardId === 'all'}
                         className={`px-3 py-1.5 border-l transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${periodMode === 'cycle' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted text-muted-foreground'}`}
-                        onClick={() => { setPeriodMode('cycle'); setSelectedMonth('all') }}
+                        onClick={() => { cycleAutoPicked.current = false; setPeriodMode('cycle'); setSelectedMonth('all') }}
                       >
                         Cycle
                       </button>
@@ -593,7 +606,7 @@ export default function CardsPage() {
                         </SelectContent>
                       </Select>
                     ) : (
-                      <Select value={selectedCycle} onValueChange={v => v && setSelectedCycle(v)}>
+                      <Select value={selectedCycle} onValueChange={v => { if (v) { cycleAutoPicked.current = true; setSelectedCycle(v) } }}>
                         <SelectTrigger className="flex-1 sm:w-52 h-8 text-xs">
                           <span className="flex-1 truncate text-left">
                             {(() => {
@@ -620,6 +633,17 @@ export default function CardsPage() {
                       </Select>
                     )}
                   </div>
+
+                  <Button
+                    variant={includeFriends ? 'default' : 'outline'}
+                    size="sm"
+                    onClick={() => setIncludeFriends(!includeFriends)}
+                    className="h-8 gap-1.5 text-xs shrink-0"
+                    title={includeFriends ? 'Including splits and transactions tagged to friends' : 'Splits and friend-tagged transactions hidden'}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Friends {includeFriends ? 'On' : 'Off'}
+                  </Button>
                 </div>
               </div>
             </CardHeader>
